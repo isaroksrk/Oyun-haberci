@@ -1,0 +1,90 @@
+name: Bedava Oyun Haberci
+
+on:
+  schedule:
+    - cron: "7 7 * * *"   # her gün yaklaşık 10:07 (Türkiye saati)
+  workflow_dispatch:       # elle çalıştırma düğmesi
+
+permissions:
+  contents: write
+
+jobs:
+  kontrol:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Kontrol et ve gonder
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, urllib.parse, urllib.request
+
+          token = os.environ["BOT_TOKEN"].strip()
+
+          def al(url, veri=None):
+              if veri:
+                  veri = urllib.parse.urlencode(veri).encode()
+              istek = urllib.request.Request(url, data=veri, headers={"User-Agent": "oyun-haberci"})
+              with urllib.request.urlopen(istek, timeout=30) as c:
+                  return json.load(c)
+
+          def telegram(komut, veri=None):
+              return al(f"https://api.telegram.org/bot{token}/{komut}", veri)
+
+          try:
+              durum = json.load(open("state.json"))
+          except FileNotFoundError:
+              durum = {"chat_id": None, "gorulen": []}
+
+          def kaydet():
+              with open("state.json", "w") as f:
+                  json.dump(durum, f)
+
+          if not durum["chat_id"]:
+              for u in telegram("getUpdates")["result"]:
+                  sohbet = u.get("message", {}).get("chat", {})
+                  if sohbet.get("type") == "private":
+                      durum["chat_id"] = sohbet["id"]
+              if not durum["chat_id"]:
+                  raise SystemExit("Once Telegram'da kendi botuna /start yaz, sonra tekrar calistir.")
+              kaydet()
+
+          liste = al("https://www.gamerpower.com/api/giveaways")
+          if not isinstance(liste, list):
+              liste = []
+
+          magazalar = ("Steam", "Epic", "GOG", "Ubisoft")
+          gorulen = set(durum["gorulen"])
+          yeni = [o for o in liste
+                  if o["id"] not in gorulen
+                  and any(m in o["platforms"] for m in magazalar)]
+
+          for i in range(0, len(yeni), 8):
+              grup = yeni[i:i+8]
+              satirlar = []
+              for o in grup:
+                  bitis = o.get("end_date", "N/A")
+                  satirlar.append(
+                      f"🎮 {o['title']}\n{o['type']} | {o['platforms']}\n"
+                      f"Bitiş: {'belirtilmemiş' if bitis == 'N/A' else bitis}\n"
+                      f"{o['open_giveaway_url']}")
+              metin = "\n\n".join(satirlar) + "\n\nKaynak: GamerPower.com"
+              telegram("sendMessage", {"chat_id": durum["chat_id"], "text": metin[:4096],
+                                       "disable_web_page_preview": "true"})
+              durum["gorulen"] += [o["id"] for o in grup]
+              kaydet()
+
+          print(len(yeni), "yeni firsat gonderildi")
+          EOF
+
+      - name: Hafizayi kaydet
+        if: always()
+        run: |
+          [ -f state.json ] || exit 0
+          git config user.name "oyun-bot"
+          git config user.email "actions@github.com"
+          git add state.json
+          git diff --cached --quiet || (git commit -m "durum guncellendi" && git push)
+          
