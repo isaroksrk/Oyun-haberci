@@ -58,7 +58,7 @@ jobs:
           magazalar = ("Steam", "Epic", "GOG", "Ubisoft")
           gorulen = set(durum["gorulen"])
           yeni = [o for o in liste
-                  if o["id"] not in gorulen
+                  if o["type"] != "DLC" and o["id"] not in gorulen
                   and any(m in o["platforms"] for m in magazalar)]
 
           for i in range(0, len(yeni), 8):
